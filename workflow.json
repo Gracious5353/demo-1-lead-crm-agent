@@ -1,5 +1,5 @@
 {
-  "name": "AI Lead Qualification & CRM Sync (Idempotent + DLQ)",
+  "name": "AI Lead Qualification & CRM Sync (Idempotent + ACID DLQ)",
   "nodes": [
     {
       "parameters": {
@@ -12,7 +12,7 @@
       "name": "Inbound Lead Webhook",
       "type": "n8n-nodes-base.webhook",
       "typeVersion": 2,
-      "position": [240, 320],
+      "position": [220, 320],
       "webhookId": "inbound-lead-webhook"
     },
     {
@@ -22,13 +22,13 @@
             {
               "id": "assign-key",
               "name": "idempotencyKey",
-              "value": "={{ $json.headers['x-idempotency-key'] || $json.body.idempotencyKey || ($json.body.email + '_' + ($json.body.submittedAt || $now.toISODate())).toLowerCase() }}",
+              "value": "={{ (($json.headers && $json.headers['x-idempotency-key']) || ($json.body && $json.body.idempotencyKey) || '').toString().trim() }}",
               "type": "string"
             },
             {
               "id": "assign-payload",
               "name": "leadPayload",
-              "value": "={{ $json.body }}",
+              "value": "={{ $json.body && typeof $json.body === 'object' ? $json.body : {} }}",
               "type": "object"
             }
           ]
@@ -36,40 +36,45 @@
         "options": {}
       },
       "id": "node-normalize",
-      "name": "Normalize & Resolve Idempotency Key",
+      "name": "Normalize & Pass Idempotency Key",
       "type": "n8n-nodes-base.set",
       "typeVersion": 3.4,
-      "position": [480, 320]
+      "position": [460, 320]
     },
     {
       "parameters": {
         "method": "POST",
-        "url": "={{ $env.WORKER_BASE_URL || 'http://127.0.0.1:3001' }}/webhooks/leads",
+        "url": "http://worker:3001/webhooks/leads",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
         "sendHeaders": true,
-        "headerParameters": {
-          "parameters": [
-            {
-              "name": "x-idempotency-key",
-              "value": "={{ $json.idempotencyKey }}"
-            },
-            {
-              "name": "x-webhook-secret",
-              "value": "={{ $env.WEBHOOK_SHARED_SECRET || '' }}"
-            }
-          ]
-        },
+        "specifyHeaders": "json",
+        "jsonHeaders": "={{ JSON.stringify(Object.assign({ 'x-notification-mode': 'n8n' }, $json.idempotencyKey ? { 'x-idempotency-key': $json.idempotencyKey } : {})) }}",
         "sendBody": true,
         "specifyBody": "json",
         "jsonBody": "={{ JSON.stringify($json.leadPayload) }}",
         "options": {
-          "timeout": 10000
+          "timeout": 10000,
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true
+            }
+          }
         }
       },
       "id": "node-worker-call",
       "name": "Enrich, Score & Sync Worker",
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
-      "position": [740, 320],
+      "position": [720, 320],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "REPLACE_WITH_HEADER_AUTH_CREDENTIAL_ID",
+          "name": "Lead Worker Header Auth (X-Webhook-Secret)"
+        }
+      },
+      "onError": "continueRegularOutput",
       "retryOnFail": true,
       "maxTries": 3,
       "waitBetweenTries": 1000
@@ -83,11 +88,22 @@
                 "options": {
                   "caseSensitive": true,
                   "leftValue": "",
-                  "typeValidation": "strict"
+                  "typeValidation": "strict",
+                  "version": 2
                 },
                 "conditions": [
                   {
-                    "leftValue": "={{ $json.status }}",
+                    "id": "cond-processed-code",
+                    "leftValue": "={{ $json.statusCode }}",
+                    "rightValue": 200,
+                    "operator": {
+                      "type": "number",
+                      "operation": "equals"
+                    }
+                  },
+                  {
+                    "id": "cond-processed-status",
+                    "leftValue": "={{ $json.body && $json.body.status }}",
                     "rightValue": "processed",
                     "operator": {
                       "type": "string",
@@ -105,11 +121,22 @@
                 "options": {
                   "caseSensitive": true,
                   "leftValue": "",
-                  "typeValidation": "strict"
+                  "typeValidation": "strict",
+                  "version": 2
                 },
                 "conditions": [
                   {
-                    "leftValue": "={{ $json.status }}",
+                    "id": "cond-duplicate-code",
+                    "leftValue": "={{ $json.statusCode }}",
+                    "rightValue": 200,
+                    "operator": {
+                      "type": "number",
+                      "operation": "equals"
+                    }
+                  },
+                  {
+                    "id": "cond-duplicate-status",
+                    "leftValue": "={{ $json.body && $json.body.status }}",
                     "rightValue": "duplicate",
                     "operator": {
                       "type": "string",
@@ -127,11 +154,22 @@
                 "options": {
                   "caseSensitive": true,
                   "leftValue": "",
-                  "typeValidation": "strict"
+                  "typeValidation": "strict",
+                  "version": 2
                 },
                 "conditions": [
                   {
-                    "leftValue": "={{ $json.status }}",
+                    "id": "cond-dlq-code",
+                    "leftValue": "={{ $json.statusCode }}",
+                    "rightValue": 202,
+                    "operator": {
+                      "type": "number",
+                      "operation": "equals"
+                    }
+                  },
+                  {
+                    "id": "cond-dlq-status",
+                    "leftValue": "={{ $json.body && $json.body.status }}",
                     "rightValue": "dlq_queued",
                     "operator": {
                       "type": "string",
@@ -146,13 +184,16 @@
             }
           ]
         },
-        "options": {}
+        "options": {
+          "fallbackOutput": "extra",
+          "renameFallbackOutput": "error_or_other"
+        }
       },
       "id": "node-route-status",
       "name": "Route Processing Outcome",
       "type": "n8n-nodes-base.switch",
       "typeVersion": 3.2,
-      "position": [1000, 320]
+      "position": [980, 320]
     },
     {
       "parameters": {
@@ -160,11 +201,13 @@
           "options": {
             "caseSensitive": true,
             "leftValue": "",
-            "typeValidation": "strict"
+            "typeValidation": "strict",
+            "version": 2
           },
           "conditions": [
             {
-              "leftValue": "={{ $json.qualification.tier }}",
+              "id": "cond-hot-tier",
+              "leftValue": "={{ $json.body && $json.body.qualification && $json.body.qualification.tier }}",
               "rightValue": "hot",
               "operator": {
                 "type": "string",
@@ -180,7 +223,7 @@
       "name": "Is Hot Lead?",
       "type": "n8n-nodes-base.if",
       "typeVersion": 2.2,
-      "position": [1260, 180]
+      "position": [1240, 160]
     },
     {
       "parameters": {
@@ -190,14 +233,15 @@
           "value": "#hot-leads",
           "mode": "name"
         },
-        "text": "={{ `Hot Lead (${$json.qualification.score}/100): ${$json.lead.fullName} @ ${$json.lead.company} (${$json.lead.email})\\nCRM ID: ${$json.crmRecordId}\\nNext: ${$json.qualification.nextAction}` }}",
+        "text": "={{ (() => { const esc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;'); const b = $json.body; return `*Hot Lead (${b.qualification.score}/100)* — ${esc(b.lead.fullName)} @ ${esc(b.lead.company)} (${esc(b.lead.email)})\\nCRM ID: ${esc(b.crmRecordId)} | Scored by: ${esc(b.scoredBy)}\\nNext: ${esc(b.qualification.nextAction)}`; })() }}",
         "otherOptions": {}
       },
       "id": "node-slack-hot",
       "name": "Slack Hot Lead Alert",
       "type": "n8n-nodes-base.slack",
       "typeVersion": 2.3,
-      "position": [1520, 120]
+      "position": [1500, 100],
+      "onError": "continueRegularOutput"
     },
     {
       "parameters": {
@@ -207,28 +251,29 @@
           "value": "#ops-dlq-alerts",
           "mode": "name"
         },
-        "text": "={{ `Lead queued in DLQ (${$json.dlqEntryId}) after ${$json.attempts} attempts: ${$json.lead.email}` }}",
+        "text": "={{ (() => { const esc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;'); const b = $json.body; return `Lead queued in DLQ (${esc(b.dlqEntryId)}) after ${b.attempts} attempts: ${esc(b.lead.email)} @ ${esc(b.lead.company)}`; })() }}",
         "otherOptions": {}
       },
       "id": "node-slack-dlq",
       "name": "Slack DLQ Ops Alert",
       "type": "n8n-nodes-base.slack",
       "typeVersion": 2.3,
-      "position": [1260, 480]
+      "position": [1240, 440],
+      "onError": "continueRegularOutput"
     },
     {
       "parameters": {
         "respondWith": "json",
-        "responseBody": "={{ $json }}",
+        "responseBody": "={{ $('Enrich, Score & Sync Worker').item.json.body || { error: 'Lead worker unavailable', details: $('Enrich, Score & Sync Worker').item.json.error?.message || 'Upstream connection failed' } }}",
         "options": {
-          "responseCode": "={{ $json.status === 'dlq_queued' ? 202 : 200 }}"
+          "responseCode": "={{ $('Enrich, Score & Sync Worker').item.json.statusCode || 502 }}"
         }
       },
       "id": "node-respond",
       "name": "Respond to Webhook",
       "type": "n8n-nodes-base.respondToWebhook",
       "typeVersion": 1.1,
-      "position": [1780, 320]
+      "position": [1760, 320]
     }
   ],
   "connections": {
@@ -236,14 +281,14 @@
       "main": [
         [
           {
-            "node": "Normalize & Resolve Idempotency Key",
+            "node": "Normalize & Pass Idempotency Key",
             "type": "main",
             "index": 0
           }
         ]
       ]
     },
-    "Normalize & Resolve Idempotency Key": {
+    "Normalize & Pass Idempotency Key": {
       "main": [
         [
           {
@@ -284,6 +329,13 @@
         [
           {
             "node": "Slack DLQ Ops Alert",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Respond to Webhook",
             "type": "main",
             "index": 0
           }

@@ -1,14 +1,41 @@
+import { noopLogger, type StructuredLogger } from './observability.js';
 import { CompanyEnrichmentSchema, type CompanyEnrichment, type InboundLead } from './schemas.js';
 
-const FREE_EMAIL_DOMAINS = new Set([
+export const FREE_EMAIL_DOMAINS = new Set([
   'gmail.com',
+  'googlemail.com',
   'yahoo.com',
+  'yahoo.co.uk',
+  'yahoo.fr',
+  'yahoo.de',
   'hotmail.com',
+  'hotmail.co.uk',
   'outlook.com',
+  'live.com',
+  'msn.com',
   'icloud.com',
+  'me.com',
+  'mac.com',
   'proton.me',
   'protonmail.com',
+  'pm.me',
   'aol.com',
+  'gmx.com',
+  'gmx.de',
+  'gmx.net',
+  'web.de',
+  'yandex.com',
+  'yandex.ru',
+  'mail.com',
+  'zoho.com',
+  'fastmail.com',
+  'tutanota.com',
+  'tuta.io',
+  'hey.com',
+  'mailinator.com',
+  'guerrillamail.com',
+  'tempmail.com',
+  '10minutemail.com',
 ]);
 
 function extractDomain(lead: InboundLead): string {
@@ -16,7 +43,7 @@ function extractDomain(lead: InboundLead): string {
     try {
       return new URL(lead.website).hostname.replace(/^www\./, '').toLowerCase();
     } catch {
-      // Fall back to email domain if website URL is malformed after validation
+      // Fall back to email domain if website URL cannot be parsed
     }
   }
   const parts = lead.email.split('@');
@@ -45,12 +72,40 @@ export interface LeadEnricher {
   enrich(lead: InboundLead): Promise<CompanyEnrichment>;
 }
 
+export interface HybridLeadEnricherOptions {
+  externalEndpoint?: string;
+  apiKey?: string;
+  timeoutMs?: number;
+  fetchFn?: typeof fetch;
+  logger?: StructuredLogger;
+}
+
 /**
  * Enriches lead domain, firmographic band, and intent indicators with an optional
- * external enrichment endpoint hook and deterministic offline fallback.
+ * authenticated HTTP enrichment endpoint and deterministic offline fallback.
  */
 export class HybridLeadEnricher implements LeadEnricher {
-  constructor(private readonly externalEndpoint?: string) {}
+  private readonly externalEndpoint: string | undefined;
+  private readonly apiKey: string | undefined;
+  private readonly timeoutMs: number;
+  private readonly fetchFn: typeof fetch;
+  private readonly logger: StructuredLogger;
+
+  constructor(optionsOrEndpoint?: string | HybridLeadEnricherOptions) {
+    if (typeof optionsOrEndpoint === 'string' || optionsOrEndpoint === undefined) {
+      this.externalEndpoint = optionsOrEndpoint;
+      this.apiKey = undefined;
+      this.timeoutMs = 2500;
+      this.fetchFn = fetch;
+      this.logger = noopLogger;
+    } else {
+      this.externalEndpoint = optionsOrEndpoint.externalEndpoint;
+      this.apiKey = optionsOrEndpoint.apiKey;
+      this.timeoutMs = optionsOrEndpoint.timeoutMs ?? 2500;
+      this.fetchFn = optionsOrEndpoint.fetchFn ?? fetch;
+      this.logger = optionsOrEndpoint.logger ?? noopLogger;
+    }
+  }
 
   async enrich(lead: InboundLead): Promise<CompanyEnrichment> {
     const emailDomain = (lead.email.split('@')[1] ?? '').toLowerCase();
@@ -59,12 +114,20 @@ export class HybridLeadEnricher implements LeadEnricher {
 
     if (this.externalEndpoint) {
       try {
-        const res = await fetch(this.externalEndpoint, {
+        const headers: Record<string, string> = {
+          'content-type': 'application/json',
+        };
+        if (this.apiKey) {
+          headers.authorization = `Bearer ${this.apiKey}`;
+        }
+
+        const res = await this.fetchFn(this.externalEndpoint, {
           method: 'POST',
-          headers: { 'content-type': 'application/json' },
+          headers,
           body: JSON.stringify({ domain, company: lead.company }),
-          signal: AbortSignal.timeout(2500),
+          signal: AbortSignal.timeout(this.timeoutMs),
         });
+
         if (res.ok) {
           const parsed = CompanyEnrichmentSchema.safeParse({
             ...(await res.json()),
@@ -73,15 +136,27 @@ export class HybridLeadEnricher implements LeadEnricher {
           if (parsed.success) {
             return parsed.data;
           }
+          this.logger.warn('enrichment_api_invalid_schema', {
+            domain,
+            issueCount: parsed.error.issues.length,
+          });
+        } else {
+          this.logger.warn('enrichment_api_http_error', {
+            domain,
+            statusCode: res.status,
+          });
         }
-      } catch {
-        // Fall through cleanly to local heuristic enrichment
+      } catch (err) {
+        this.logger.warn('enrichment_api_failed_fallback', {
+          domain,
+          reason: err instanceof Error ? err.message : String(err),
+        });
       }
     }
 
     const signals: string[] = [];
     if (isCorporateDomain) signals.push(`Corporate domain verified (${emailDomain})`);
-    else signals.push('Free email domain submitted');
+    else signals.push('Free or consumer email domain submitted');
 
     if (lead.employeesCount && lead.employeesCount >= 20) {
       signals.push(`Mid-market/SMB team size (${lead.employeesCount} employees)`);

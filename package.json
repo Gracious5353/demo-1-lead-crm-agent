@@ -1,14 +1,20 @@
 {
   "name": "demo-1-lead-crm-agent",
-  "version": "1.0.0",
-  "description": "Production n8n + TypeScript AI Lead Qualification & CRM Sync worker with Zod validation, idempotency keys, retries, and dead-letter replay.",
+  "version": "2.0.0",
+  "description": "Production n8n + TypeScript Lead Qualification & CRM Worker with ACID SQLite WAL idempotency, HMAC auth, Gemini Interactions structured scoring, HubSpot v3 batch upsert, and concurrency-safe DLQ replay.",
   "type": "module",
   "license": "MIT",
+  "engines": {
+    "node": ">=24.0.0"
+  },
   "scripts": {
     "dev": "tsx watch src/server.ts",
-    "start": "tsx src/server.ts",
+    "start": "node dist/server.js",
+    "start:ts": "tsx src/server.ts",
     "demo": "tsx src/cli-demo.ts",
-    "build": "tsc",
+    "chaos": "tsx scripts/chaos-benchmark.ts",
+    "setup:hubspot": "tsx scripts/setup-hubspot-properties.ts",
+    "build": "rm -rf dist && tsc -p tsconfig.build.json",
     "typecheck": "tsc --noEmit",
     "test": "vitest run"
   },

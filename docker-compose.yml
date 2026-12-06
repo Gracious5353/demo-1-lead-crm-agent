@@ -1,0 +1,73 @@
+services:
+  worker:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: lead-crm-worker
+    restart: unless-stopped
+    ports:
+      - "3001:3001"
+    environment:
+      HOST: "0.0.0.0"
+      PORT: "3001"
+      LOG_LEVEL: "${LOG_LEVEL:-info}"
+      SQLITE_DB_PATH: "/app/.data/lead-worker.sqlite"
+      NOTIFICATION_MODE: "${NOTIFICATION_MODE:-n8n}"
+      WEBHOOK_SHARED_SECRET: "${WEBHOOK_SHARED_SECRET:-dev-local-webhook-secret}"
+      WEBHOOK_HMAC_SECRET: "${WEBHOOK_HMAC_SECRET:-}"
+      ADMIN_API_KEY: "${ADMIN_API_KEY:-dev-local-admin-key}"
+      GEMINI_API_KEY: "${GEMINI_API_KEY:-}"
+      GEMINI_MODEL: "${GEMINI_MODEL:-gemini-4-hydrogen}"
+      GEMINI_TIMEOUT_MS: "${GEMINI_TIMEOUT_MS:-6000}"
+      ENRICHMENT_API_URL: "${ENRICHMENT_API_URL:-}"
+      ENRICHMENT_API_KEY: "${ENRICHMENT_API_KEY:-}"
+      HUBSPOT_ACCESS_TOKEN: "${HUBSPOT_ACCESS_TOKEN:-}"
+      HUBSPOT_ENABLE_CUSTOM_PROPERTIES: "${HUBSPOT_ENABLE_CUSTOM_PROPERTIES:-false}"
+      SLACK_WEBHOOK_URL: "${SLACK_WEBHOOK_URL:-}"
+    volumes:
+      - worker_data:/app/.data
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "fetch('http://127.0.0.1:3001/health?probe=1').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))",
+        ]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+      start_period: 5s
+
+  n8n:
+    image: docker.n8n.io/n8nio/n8n:stable
+    container_name: lead-crm-n8n
+    restart: unless-stopped
+    depends_on:
+      worker:
+        condition: service_healthy
+    ports:
+      - "5678:5678"
+    environment:
+      N8N_HOST: "localhost"
+      N8N_PORT: "5678"
+      N8N_PROTOCOL: "http"
+      WEBHOOK_URL: "http://localhost:5678/"
+      GENERIC_TIMEZONE: "UTC"
+    volumes:
+      - n8n_data:/home/node/.n8n
+      - ./workflow.json:/workflows/workflow.json:ro
+    healthcheck:
+      test:
+        [
+          "CMD-SHELL",
+          "wget --no-verbose --tries=1 --spider http://127.0.0.1:5678/healthz || exit 1",
+        ]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
+
+volumes:
+  worker_data:
+  n8n_data:

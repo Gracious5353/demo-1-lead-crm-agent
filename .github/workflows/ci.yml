@@ -1,0 +1,41 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Typecheck (strict TypeScript)
+        run: npm run typecheck
+
+      - name: Build production bundle and verify clean dist/
+        run: |
+          npm run build
+          test -f dist/server.js
+          test ! -d dist/tests
+          test ! -d dist/scripts
+
+      - name: Run unit, integration, and workflow validation tests
+        run: npm test
+
+      - name: Run interactive CLI demo
+        run: npm run demo
+
+      - name: Run concurrency and chaos recovery benchmark
+        run: npm run chaos
