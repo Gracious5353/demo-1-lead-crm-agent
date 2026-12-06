@@ -1,0 +1,25 @@
+{
+  "name": "demo-1-lead-crm-agent",
+  "version": "1.0.0",
+  "description": "Production n8n + TypeScript AI Lead Qualification & CRM Sync worker with Zod validation, idempotency keys, retries, and dead-letter replay.",
+  "type": "module",
+  "license": "MIT",
+  "scripts": {
+    "dev": "tsx watch src/server.ts",
+    "start": "tsx src/server.ts",
+    "demo": "tsx src/cli-demo.ts",
+    "build": "tsc",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@google/genai": "^3.7.0",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "tsx": "^4.23.15",
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.2"
+  }
+}
