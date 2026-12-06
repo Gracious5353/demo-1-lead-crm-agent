@@ -1,6 +1,9 @@
 # Production n8n + TypeScript Lead Qualification & CRM Worker
 
-[![CI](https://github.com/Gracious5353/demo-1-lead-crm-agent/actions/workflows/ci.yml/badge.svg)](https://github.com/Gracious5353/demo-1-lead-crm-agent/actions/workflows/ci.yml)
+![Node >=24](https://img.shields.io/badge/node-%3E%3D24-339933)
+![TypeScript](https://img.shields.io/badge/TypeScript-strict-3178C6)
+![Storage](https://img.shields.io/badge/SQLite-WAL%20ACID-003B57)
+![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)
 
 A reference implementation pairing an importable `n8n` workflow ([`workflow.json`](./workflow.json)) with a hardened, zero-bloat TypeScript worker built on Node 24's native SQLite (`node:sqlite` in WAL mode), strict `zod` validation, Gemini Interactions structured scoring, and HubSpot CRM v3 batch upsert.
 

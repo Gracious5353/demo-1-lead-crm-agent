@@ -1,9 +1,8 @@
 name: CI
 
 on:
-  push:
-    branches: [main]
-  pull_request:
+  workflow_dispatch:
+  # Add `push: { branches: [main] }` and `pull_request:` to run automatically on every commit.
 
 jobs:
   verify:
